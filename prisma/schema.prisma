@@ -1,0 +1,67 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+model Bill {
+  id           String        @id @default(cuid())
+  merchantName String
+  payerName    String
+  payerUpiId   String
+  subtotal     Float
+  tax          Float         @default(0)
+  discount     Float         @default(0)
+  grandTotal   Float
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  items        BillItem[]
+  participants Participant[]
+}
+
+model BillItem {
+  id          String           @id @default(cuid())
+  billId      String
+  name        String
+  quantity    Int              @default(1)
+  totalPrice  Float
+
+  bill        Bill             @relation(fields: [billId], references: [id], onDelete: Cascade)
+  assignments ItemAssignment[]
+
+  @@index([billId])
+}
+
+model Participant {
+  id          String           @id @default(cuid())
+  billId      String
+  name        String
+  amountOwed  Float            @default(0)
+  isPaid      Boolean          @default(false)
+  paidAt      DateTime?
+
+  bill        Bill             @relation(fields: [billId], references: [id], onDelete: Cascade)
+  assignments ItemAssignment[]
+
+  @@index([billId])
+}
+
+model ItemAssignment {
+  id            String      @id @default(cuid())
+  billItemId    String
+  participantId String
+  shareWeight   Float       @default(1.0)
+
+  billItem      BillItem    @relation(fields: [billItemId], references: [id], onDelete: Cascade)
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([billItemId, participantId])
+}
