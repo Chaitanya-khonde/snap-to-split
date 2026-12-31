@@ -1,16 +1,22 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
   ArrowRight,
+  Bookmark,
+  BookmarkPlus,
   Crown,
   Dices,
   GripVertical,
+  History,
   Loader2,
   Paintbrush,
+  Palette,
+  Percent,
   Plus,
   Receipt,
   RotateCcw,
@@ -21,10 +27,18 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from "lucide-react";
+import AmbientBackground, {
+  getSavedTheme,
+  saveTheme,
+  THEMES,
+  type ThemeKey,
+} from "@/components/AmbientBackground";
 import AnimatedRupee from "@/components/AnimatedRupee";
 import BillRoulette from "@/components/BillRoulette";
+import ClickSparks, { triggerSparks } from "@/components/ClickSparks";
 import ReceiptUploader from "@/components/ReceiptUploader";
 import SpotlightCard from "@/components/SpotlightCard";
 import { isSoundMuted, playPop, setSoundMuted } from "@/lib/fx";
@@ -37,6 +51,24 @@ import type {
 } from "@/types/bill";
 
 const makeId = () => Math.random().toString(36).slice(2, 10);
+
+const ME_STORAGE_KEY = "snap-to-split-me";
+const SQUADS_STORAGE_KEY = "snap-to-split-squads";
+const HISTORY_STORAGE_KEY = "snap-to-split-history";
+
+interface SavedSquad {
+  id: string;
+  label: string;
+  names: string[];
+}
+
+interface RecentBill {
+  id: string;
+  merchantName: string;
+  grandTotal: number;
+  friendCount: number;
+  createdAt: string;
+}
 
 const FRIEND_PALETTE = [
   {
@@ -92,6 +124,7 @@ const FRIEND_PALETTE = [
 export default function HomePage() {
   const router = useRouter();
 
+  const [theme, setTheme] = useState<ThemeKey>("emerald");
   const [merchantName, setMerchantName] = useState("");
   const [payerName, setPayerName] = useState("");
   const [payerUpiId, setPayerUpiId] = useState("");
@@ -107,6 +140,13 @@ export default function HomePage() {
   const [draggedFriendId, setDraggedFriendId] = useState<string | null>(null);
   const [dropTargetItemId, setDropTargetItemId] = useState<string | null>(null);
 
+  const [savedSquads, setSavedSquads] = useState<SavedSquad[]>([]);
+  const [savingSquadMode, setSavingSquadMode] = useState(false);
+  const [squadLabel, setSquadLabel] = useState("");
+
+  const [recentBills, setRecentBills] = useState<RecentBill[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
   const [items, setItems] = useState<SplitBillItem[]>([]);
   const [undoSnapshot, setUndoSnapshot] = useState<SplitBillItem[] | null>(
     null
@@ -116,9 +156,57 @@ export default function HomePage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Hydrate theme, sound preference, saved UPI details, squads, and recent bills
   useEffect(() => {
+    setTheme(getSavedTheme());
     setMutedState(isSoundMuted());
+
+    try {
+      const savedMe = window.localStorage.getItem(ME_STORAGE_KEY);
+      if (savedMe) {
+        const parsed = JSON.parse(savedMe) as {
+          payerName?: string;
+          payerUpiId?: string;
+        };
+        if (parsed.payerName) setPayerName(parsed.payerName);
+        if (parsed.payerUpiId) setPayerUpiId(parsed.payerUpiId);
+      }
+
+      const squadsRaw = window.localStorage.getItem(SQUADS_STORAGE_KEY);
+      if (squadsRaw) setSavedSquads(JSON.parse(squadsRaw) as SavedSquad[]);
+
+      const historyRaw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (historyRaw) setRecentBills(JSON.parse(historyRaw) as RecentBill[]);
+    } catch {
+      // Ignore malformed local storage
+    }
   }, []);
+
+  // Auto-save payer details locally so you never retype your UPI ID
+  useEffect(() => {
+    if (!payerName && !payerUpiId) return;
+    try {
+      window.localStorage.setItem(
+        ME_STORAGE_KEY,
+        JSON.stringify({ payerName, payerUpiId })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [payerName, payerUpiId]);
+
+  function cycleTheme(e: React.MouseEvent) {
+    const order: ThemeKey[] = ["emerald", "sunset", "violet"];
+    const next = order[(order.indexOf(theme) + 1) % order.length];
+    setTheme(next);
+    saveTheme(next);
+    playPop(true);
+    triggerSparks(
+      e.clientX,
+      e.clientY,
+      next === "emerald" ? "#10b981" : next === "sunset" ? "#f59e0b" : "#8b5cf6"
+    );
+  }
 
   function toggleMute() {
     const next = !muted;
@@ -173,6 +261,43 @@ export default function HomePage() {
     );
   }
 
+  function saveCurrentSquad() {
+    const label = squadLabel.trim();
+    if (!label || participants.length < 2) return;
+    playPop(true);
+    const next: SavedSquad[] = [
+      { id: makeId(), label, names: participants.map((p) => p.name) },
+      ...savedSquads.filter((s) => s.label.toLowerCase() !== label.toLowerCase()),
+    ].slice(0, 6);
+
+    setSavedSquads(next);
+    window.localStorage.setItem(SQUADS_STORAGE_KEY, JSON.stringify(next));
+    setSquadLabel("");
+    setSavingSquadMode(false);
+  }
+
+  function loadSquadPreset(squad: SavedSquad, e: React.MouseEvent) {
+    playPop(true);
+    triggerSparks(e.clientX, e.clientY, "#10b981");
+    setParticipants(squad.names.map((name) => ({ id: makeId(), name })));
+    setActiveBrushId(null);
+    setItems((prev) => prev.map((item) => ({ ...item, assignments: [] })));
+  }
+
+  function deleteSquadPreset(id: string) {
+    playPop(false);
+    const next = savedSquads.filter((s) => s.id !== id);
+    setSavedSquads(next);
+    window.localStorage.setItem(SQUADS_STORAGE_KEY, JSON.stringify(next));
+  }
+
+  function deleteRecentBill(id: string) {
+    playPop(false);
+    const next = recentBills.filter((b) => b.id !== id);
+    setRecentBills(next);
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
+  }
+
   function addEmptyItem() {
     playPop(true);
     setItems((prev) => [
@@ -196,12 +321,20 @@ export default function HomePage() {
     setItems((prev) => prev.filter((item) => item.id !== id));
   }
 
-  function toggleAssignment(itemId: string, participantId: string) {
+  function toggleAssignment(
+    itemId: string,
+    participantId: string,
+    e?: React.MouseEvent
+  ) {
     const target = items.find((i) => i.id === itemId);
     const exists = target?.assignments.some(
       (a) => a.participantId === participantId
     );
     playPop(!exists);
+    if (!exists && e) {
+      const palette = colorMap.get(participantId);
+      triggerSparks(e.clientX, e.clientY, palette?.bar ?? "#10b981");
+    }
 
     setItems((prev) =>
       prev.map((item) => {
@@ -219,9 +352,15 @@ export default function HomePage() {
     );
   }
 
-  /** Cycle share multiplier 1x -> 2x -> 3x -> 1x for unequal sharing */
-  function cyclePortionWeight(itemId: string, participantId: string) {
+  function cyclePortionWeight(
+    itemId: string,
+    participantId: string,
+    e: React.MouseEvent
+  ) {
     playPop(true);
+    const palette = colorMap.get(participantId);
+    triggerSparks(e.clientX, e.clientY, palette?.bar ?? "#f59e0b");
+
     setItems((prev) =>
       prev.map((item) => {
         if (item.id !== itemId) return item;
@@ -237,9 +376,15 @@ export default function HomePage() {
     );
   }
 
-  /** Drop a dragged friend badge onto a dish card (adds them or increments their share) */
-  function handleDropFriendOnItem(itemId: string, participantId: string) {
+  function handleDropFriendOnItem(
+    itemId: string,
+    participantId: string,
+    e: React.DragEvent
+  ) {
     playPop(true);
+    const palette = colorMap.get(participantId);
+    triggerSparks(e.clientX, e.clientY, palette?.bar ?? "#10b981");
+
     setItems((prev) =>
       prev.map((item) => {
         if (item.id !== itemId) return item;
@@ -267,8 +412,9 @@ export default function HomePage() {
     );
   }
 
-  function splitItemEqually(itemId: string) {
+  function splitItemEqually(itemId: string, e: React.MouseEvent) {
     playPop(true);
+    triggerSparks(e.clientX, e.clientY, "#10b981");
     setItems((prev) =>
       prev.map((item) =>
         item.id === itemId
@@ -284,8 +430,9 @@ export default function HomePage() {
     );
   }
 
-  function splitEveryItemEqually() {
+  function splitEveryItemEqually(e: React.MouseEvent) {
     playPop(true);
+    triggerSparks(e.clientX, e.clientY, "#10b981");
     setUndoSnapshot(items);
     setItems((prev) =>
       prev.map((item) => ({
@@ -328,6 +475,32 @@ export default function HomePage() {
     () => Math.max(0, subtotal + tax - discount),
     [subtotal, tax, discount]
   );
+
+  function applyQuickTaxPercent(percent: number, e: React.MouseEvent) {
+    if (subtotal <= 0) return;
+    playPop(true);
+    triggerSparks(e.clientX, e.clientY, "#10b981");
+    setTax(Math.round(subtotal * percent) / 100);
+  }
+
+  function addTipPercent(percent: number, e: React.MouseEvent) {
+    if (subtotal <= 0) return;
+    playPop(true);
+    triggerSparks(e.clientX, e.clientY, "#f59e0b");
+    const extra = Math.round(subtotal * percent) / 100;
+    setTax((prev) => Math.round((prev + extra) * 100) / 100);
+  }
+
+  function roundUpGrandTotal(e: React.MouseEvent) {
+    if (grandTotal <= 0) return;
+    playPop(true);
+    triggerSparks(e.clientX, e.clientY, "#8b5cf6");
+    const target = Math.ceil(grandTotal / 10) * 10;
+    const diff = target - grandTotal;
+    if (diff > 0) {
+      setTax((prev) => Math.round((prev + diff) * 100) / 100);
+    }
+  }
 
   const split = useMemo(
     () =>
@@ -418,6 +591,24 @@ export default function HomePage() {
         throw new Error(data.error || "Failed to save bill.");
       }
 
+      // Save to local Recent Splits history
+      try {
+        const entry: RecentBill = {
+          id: data.id,
+          merchantName: merchantName.trim(),
+          grandTotal,
+          friendCount: participants.length,
+          createdAt: new Date().toISOString(),
+        };
+        const updated = [entry, ...recentBills.filter((b) => b.id !== data.id)].slice(
+          0,
+          12
+        );
+        window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage error
+      }
+
       router.push(`/bill/${data.id}`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Failed to save bill.");
@@ -429,8 +620,11 @@ export default function HomePage() {
   const activeBrushFriend = participants.find((p) => p.id === activeBrushId);
 
   return (
-    <main className="min-h-screen bg-[#070b11] bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.14),_transparent_55%),radial-gradient(ellipse_at_bottom_right,_rgba(139,92,246,0.12),_transparent_50%)] px-4 py-8 text-zinc-100">
-      <div className="mx-auto max-w-3xl space-y-6">
+    <main className="relative min-h-screen px-4 py-8 text-zinc-100">
+      <AmbientBackground theme={theme} />
+      <ClickSparks />
+
+      <div className="relative z-10 mx-auto max-w-3xl space-y-6">
         {/* Header */}
         <motion.header
           initial={{ opacity: 0, y: -12 }}
@@ -449,13 +643,49 @@ export default function HomePage() {
                 Snap-to-Split
               </h1>
               <p className="text-xs text-zinc-400 sm:text-sm">
-                Laser-scan bills, drag or paint dishes, spin roulette &amp;
-                settle via UPI.
+                Scan bills, drag or paint dishes, spin roulette &amp; settle via
+                UPI.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Vibe Theme Switcher */}
+            <motion.button
+              whileTap={{ scale: 0.92 }}
+              type="button"
+              onClick={cycleTheme}
+              title="Switch ambient vibe theme"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900/80 px-3 text-xs font-semibold text-zinc-300 transition hover:border-zinc-600 hover:text-white"
+            >
+              <Palette className="h-3.5 w-3.5" />
+              <span
+                className={`h-2 w-2 rounded-full ${THEMES[theme].dot}`}
+              />
+              <span className="hidden sm:inline">{THEMES[theme].label}</span>
+            </motion.button>
+
+            {/* Recent Splits History Button */}
+            <motion.button
+              whileTap={{ scale: 0.92 }}
+              type="button"
+              onClick={() => {
+                playPop(true);
+                setShowHistory(true);
+              }}
+              title="Recent splits"
+              className="relative inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/80 text-zinc-300 transition hover:border-zinc-600 hover:text-white"
+              aria-label="Recent splits"
+            >
+              <History className="h-4 w-4" />
+              {recentBills.length > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-extrabold text-zinc-950">
+                  {recentBills.length}
+                </span>
+              )}
+            </motion.button>
+
+            {/* Sound Mute Toggle */}
             <motion.button
               whileTap={{ scale: 0.92 }}
               type="button"
@@ -471,12 +701,14 @@ export default function HomePage() {
               )}
             </motion.button>
 
+            {/* Bill Roulette Button */}
             <motion.button
               whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.94 }}
               type="button"
-              onClick={() => {
+              onClick={(e) => {
                 playPop(true);
+                triggerSparks(e.clientX, e.clientY, "#f59e0b");
                 setShowRoulette(true);
               }}
               className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-bold text-amber-300 shadow-lg shadow-amber-500/10 transition hover:bg-amber-500/25"
@@ -490,11 +722,18 @@ export default function HomePage() {
         {/* Step 1: Laser Receipt Scanner */}
         <ReceiptUploader onParsed={handleParsedReceipt} />
 
-        {/* Step 2: Bill & UPI Details */}
+        {/* Step 2: Bill & UPI Details (Auto-Remembered) */}
         <SpotlightCard>
-          <h2 className="mb-4 text-xs font-bold uppercase tracking-widest text-emerald-400">
-            1. Bill &amp; UPI Details
-          </h2>
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-widest text-emerald-400">
+              1. Bill &amp; UPI Details
+            </h2>
+            {payerUpiId && isValidUpiId(payerUpiId) && (
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                UPI auto-saved on this device
+              </span>
+            )}
+          </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <input
               type="text"
@@ -520,17 +759,97 @@ export default function HomePage() {
           </div>
         </SpotlightCard>
 
-        {/* Step 3: Squad — Drag onto Dishes OR Tap for Paint Brush */}
+        {/* Step 3: Squad + Saved Squad Presets */}
         <SpotlightCard>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-400">
               <Users className="h-4 w-4" />
               2. Your Squad ({participants.length})
             </h2>
-            <span className="text-[11px] text-zinc-400">
-              Drag a friend onto a dish, or tap to turn on Paint Brush
-            </span>
+
+            {participants.length >= 2 && !savingSquadMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  playPop(true);
+                  setSavingSquadMode(true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-emerald-400 hover:underline"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+                Save Squad Preset
+              </button>
+            )}
           </div>
+
+          {/* Save Squad Preset inline input */}
+          <AnimatePresence>
+            {savingSquadMode && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mb-3 overflow-hidden"
+              >
+                <div className="flex gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-2">
+                  <input
+                    type="text"
+                    placeholder="Preset name (e.g., Hostel Squad)"
+                    value={squadLabel}
+                    onChange={(e) => setSquadLabel(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && saveCurrentSquad()}
+                    className="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={saveCurrentSquad}
+                    className="cursor-pointer rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSavingSquadMode(false)}
+                    className="cursor-pointer rounded-xl px-2 text-xs text-zinc-400 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Saved Squad Presets Bar */}
+          {savedSquads.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500">
+                <Bookmark className="h-3 w-3" />
+                Presets:
+              </span>
+              {savedSquads.map((sq) => (
+                <div
+                  key={sq.id}
+                  className="inline-flex items-center overflow-hidden rounded-full border border-zinc-700/80 bg-zinc-950/70 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => loadSquadPreset(sq, e)}
+                    className="cursor-pointer px-2.5 py-1 font-semibold text-zinc-200 hover:bg-emerald-500/20 hover:text-emerald-300"
+                  >
+                    {sq.label} ({sq.names.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteSquadPreset(sq.id)}
+                    className="cursor-pointer border-l border-zinc-800 px-2 py-1 text-zinc-500 hover:text-rose-400"
+                    aria-label={`Delete ${sq.label}`}
+                  >
+                    &times;
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="flex gap-2">
             <input
@@ -577,8 +896,11 @@ export default function HomePage() {
                         setDraggedFriendId(null);
                         setDropTargetItemId(null);
                       }}
-                      onClick={() => {
+                      onClick={(e) => {
                         playPop(!isBrushing);
+                        if (!isBrushing) {
+                          triggerSparks(e.clientX, e.clientY, palette.bar);
+                        }
                         setActiveBrushId(isBrushing ? null : p.id);
                       }}
                       className={`inline-flex cursor-grab select-none items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition active:cursor-grabbing ${
@@ -618,7 +940,7 @@ export default function HomePage() {
           </div>
         </SpotlightCard>
 
-        {/* Step 4: Items, Print-Out Cascade, Drag Targets & 1x/2x/3x Portions */}
+        {/* Step 4: Items, Drag Targets, 1x/2x/3x Portions & Quick GST/Tip Pills */}
         <SpotlightCard>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -626,10 +948,9 @@ export default function HomePage() {
                 3. Items &amp; Paint-to-Split
               </h2>
               <p className="mt-0.5 text-[11px] text-zinc-500">
-                Tap a selected friend&apos;s{" "}
-                <strong className="text-zinc-300">1&times;</strong> pill to bump
-                to <strong className="text-zinc-300">2&times; / 3&times;</strong>{" "}
-                portions
+                Drag friends onto dishes, paint with tap, or tap{" "}
+                <strong className="text-zinc-300">1&times;</strong> for{" "}
+                <strong className="text-zinc-300">2&times; / 3&times;</strong>
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -769,12 +1090,12 @@ export default function HomePage() {
                         setDropTargetItemId(null);
                         setDraggedFriendId(null);
                         if (friendId) {
-                          handleDropFriendOnItem(item.id, friendId);
+                          handleDropFriendOnItem(item.id, friendId, e);
                         }
                       }}
-                      onClick={() => {
+                      onClick={(e) => {
                         if (activeBrushId) {
-                          toggleAssignment(item.id, activeBrushId);
+                          toggleAssignment(item.id, activeBrushId, e);
                         }
                       }}
                       style={
@@ -874,7 +1195,7 @@ export default function HomePage() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  toggleAssignment(item.id, p.id);
+                                  toggleAssignment(item.id, p.id, e);
                                 }}
                                 className="inline-flex cursor-pointer items-center gap-1.5 px-3 py-1"
                               >
@@ -892,7 +1213,7 @@ export default function HomePage() {
                                   title="Tap to change share weight (1x, 2x, 3x)"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    cyclePortionWeight(item.id, p.id);
+                                    cyclePortionWeight(item.id, p.id, e);
                                   }}
                                   className="cursor-pointer border-l border-current/25 bg-black/25 px-2 py-1 text-[10px] font-extrabold hover:bg-black/45"
                                 >
@@ -907,7 +1228,7 @@ export default function HomePage() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            splitItemEqually(item.id);
+                            splitItemEqually(item.id, e);
                           }}
                           className="ml-auto cursor-pointer text-xs font-semibold text-emerald-400 hover:underline"
                         >
@@ -921,34 +1242,83 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* Tax & Discount */}
-          <div className="mt-5 grid grid-cols-2 gap-3 border-t border-zinc-800 pt-4">
-            <label className="text-xs font-medium text-zinc-400">
-              Tax / GST / Charges (₹)
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={tax}
-                onChange={(e) =>
-                  setTax(Math.max(0, Number(e.target.value) || 0))
-                }
-                className="mt-1.5 w-full rounded-xl border border-zinc-700/80 bg-zinc-950/70 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-              />
-            </label>
-            <label className="text-xs font-medium text-zinc-400">
-              Discount (₹)
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={discount}
-                onChange={(e) =>
-                  setDiscount(Math.max(0, Number(e.target.value) || 0))
-                }
-                className="mt-1.5 w-full rounded-xl border border-zinc-700/80 bg-zinc-950/70 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-              />
-            </label>
+          {/* Tax, Discount & Quick Presets */}
+          <div className="mt-5 border-t border-zinc-800 pt-4">
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500">
+                <Percent className="h-3 w-3" />
+                Quick:
+              </span>
+              <button
+                type="button"
+                onClick={(e) => applyQuickTaxPercent(5, e)}
+                disabled={subtotal <= 0}
+                className="cursor-pointer rounded-full border border-zinc-700/80 bg-zinc-950/70 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40"
+              >
+                5% GST
+              </button>
+              <button
+                type="button"
+                onClick={(e) => applyQuickTaxPercent(18, e)}
+                disabled={subtotal <= 0}
+                className="cursor-pointer rounded-full border border-zinc-700/80 bg-zinc-950/70 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40"
+              >
+                18% GST
+              </button>
+              <button
+                type="button"
+                onClick={(e) => addTipPercent(5, e)}
+                disabled={subtotal <= 0}
+                className="cursor-pointer rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-40"
+              >
+                +5% Tip
+              </button>
+              <button
+                type="button"
+                onClick={(e) => addTipPercent(10, e)}
+                disabled={subtotal <= 0}
+                className="cursor-pointer rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-40"
+              >
+                +10% Tip
+              </button>
+              <button
+                type="button"
+                onClick={roundUpGrandTotal}
+                disabled={grandTotal <= 0}
+                className="cursor-pointer rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-[11px] font-semibold text-violet-300 transition hover:bg-violet-500/20 disabled:opacity-40"
+              >
+                Round Up ₹10
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-medium text-zinc-400">
+                Tax / GST / Tip (₹)
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={tax}
+                  onChange={(e) =>
+                    setTax(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-zinc-700/80 bg-zinc-950/70 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+              <label className="text-xs font-medium text-zinc-400">
+                Discount (₹)
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={discount}
+                  onChange={(e) =>
+                    setDiscount(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-zinc-700/80 bg-zinc-950/70 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </label>
+            </div>
           </div>
         </SpotlightCard>
 
@@ -1065,7 +1435,7 @@ export default function HomePage() {
             type="button"
             onClick={handleSaveBill}
             disabled={saving}
-            className="mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 py-3.5 text-sm font-extrabold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:brightness-110 disabled:opacity-60"
+            className="btn-sheen mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 py-3.5 text-sm font-extrabold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:brightness-110 disabled:opacity-60"
           >
             {saving ? (
               <>
@@ -1082,6 +1452,7 @@ export default function HomePage() {
         </SpotlightCard>
       </div>
 
+      {/* Bill Roulette Modal */}
       <AnimatePresence>
         {showRoulette && (
           <BillRoulette
@@ -1092,6 +1463,83 @@ export default function HomePage() {
             onAssignAllToWinner={assignAllToWinner}
             onClose={() => setShowRoulette(false)}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Slide-Out Recent Splits Drawer */}
+      <AnimatePresence>
+        {showHistory && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
+            onClick={() => setShowHistory(false)}
+          >
+            <motion.aside
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", stiffness: 320, damping: 32 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex h-full w-full max-w-sm flex-col border-l border-zinc-800 bg-zinc-950 p-5 shadow-2xl"
+            >
+              <div className="mb-4 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <History className="h-5 w-5 text-emerald-400" />
+                  <h3 className="text-base font-bold text-white">
+                    Recent Splits
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowHistory(false)}
+                  className="cursor-pointer rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  aria-label="Close history"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {recentBills.length === 0 ? (
+                <div className="my-auto text-center text-sm text-zinc-500">
+                  Bills you create on this device will appear here for quick
+                  re-opening.
+                </div>
+              ) : (
+                <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+                  {recentBills.map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 transition hover:border-emerald-500/40"
+                    >
+                      <Link
+                        href={`/bill/${b.id}`}
+                        className="min-w-0 flex-1"
+                        onClick={() => setShowHistory(false)}
+                      >
+                        <p className="truncate text-sm font-bold text-white">
+                          {b.merchantName}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {formatINR(b.grandTotal)} &middot; {b.friendCount}{" "}
+                          friends
+                        </p>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => deleteRecentBill(b.id)}
+                        className="cursor-pointer p-1.5 text-zinc-500 hover:text-rose-400"
+                        aria-label="Remove from history"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.aside>
+          </motion.div>
         )}
       </AnimatePresence>
     </main>

@@ -25,7 +25,13 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import AmbientBackground, {
+  getSavedTheme,
+  type ThemeKey,
+} from "@/components/AmbientBackground";
 import AnimatedRupee from "@/components/AnimatedRupee";
+import ClickSparks, { triggerSparks } from "@/components/ClickSparks";
+import ShareCardButton from "@/components/ShareCardButton";
 import SpotlightCard from "@/components/SpotlightCard";
 import {
   isSoundMuted,
@@ -172,6 +178,7 @@ export default function BillPage() {
   const params = useParams<{ id: string }>();
   const billId = Array.isArray(params?.id) ? params.id[0] : params?.id;
 
+  const [theme, setTheme] = useState<ThemeKey>("emerald");
   const [bill, setBill] = useState<BillRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -179,11 +186,13 @@ export default function BillPage() {
   const [qrParticipant, setQrParticipant] = useState<ParticipantRecord | null>(
     null
   );
+  const [qrTilt, setQrTilt] = useState({ rx: 0, ry: 0 });
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [confettiKey, setConfettiKey] = useState(0);
   const [muted, setMutedState] = useState(false);
 
   useEffect(() => {
+    setTheme(getSavedTheme());
     setMutedState(isSoundMuted());
   }, []);
 
@@ -249,7 +258,10 @@ export default function BillPage() {
     return map;
   }, [bill]);
 
-  async function togglePaid(participant: ParticipantRecord) {
+  async function togglePaid(
+    participant: ParticipantRecord,
+    e: React.MouseEvent
+  ) {
     if (!bill) return;
     const wasAllPaid = bill.participants.every((p) => p.isPaid);
     const markingPaid = !participant.isPaid;
@@ -281,9 +293,11 @@ export default function BillPage() {
 
       if (!wasAllPaid && isNowAllPaid) {
         playFanfare();
+        triggerSparks(e.clientX, e.clientY, "#10b981");
         setConfettiKey((k) => k + 1);
       } else if (markingPaid) {
         playPaidChime();
+        triggerSparks(e.clientX, e.clientY, "#10b981");
       } else {
         playPop(false);
       }
@@ -294,10 +308,11 @@ export default function BillPage() {
     }
   }
 
-  async function copyText(text: string, key: string) {
+  async function copyText(text: string, key: string, e?: React.MouseEvent) {
     try {
       await navigator.clipboard.writeText(text);
       playPop(true);
+      if (e) triggerSparks(e.clientX, e.clientY, "#10b981");
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
     } catch {
@@ -343,8 +358,9 @@ export default function BillPage() {
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#070b11] text-zinc-100">
-        <div className="flex items-center gap-2.5 text-sm text-zinc-400">
+      <main className="relative flex min-h-screen items-center justify-center text-zinc-100">
+        <AmbientBackground theme={theme} />
+        <div className="relative z-10 flex items-center gap-2.5 text-sm text-zinc-400">
           <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
           Loading squad split...
         </div>
@@ -354,13 +370,14 @@ export default function BillPage() {
 
   if (error || !bill) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#070b11] px-4 text-center text-zinc-100">
-        <p className="text-sm font-medium text-rose-400">
+      <main className="relative flex min-h-screen flex-col items-center justify-center gap-4 px-4 text-center text-zinc-100">
+        <AmbientBackground theme={theme} />
+        <p className="relative z-10 text-sm font-medium text-rose-400">
           {error || "Bill not found."}
         </p>
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 rounded-2xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-zinc-950 hover:bg-emerald-400"
+          className="relative z-10 inline-flex items-center gap-1.5 rounded-2xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-zinc-950 hover:bg-emerald-400"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Snap-to-Split
@@ -385,10 +402,12 @@ export default function BillPage() {
       : 0;
 
   return (
-    <main className="min-h-screen bg-[#070b11] bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.14),_transparent_55%),radial-gradient(ellipse_at_bottom_right,_rgba(139,92,246,0.12),_transparent_50%)] px-4 py-8 pb-14 text-zinc-100">
+    <main className="relative min-h-screen px-4 py-8 pb-14 text-zinc-100">
+      <AmbientBackground theme={theme} />
+      <ClickSparks />
       <ConfettiCanvas burstKey={confettiKey} />
 
-      <div className="mx-auto max-w-2xl space-y-6">
+      <div className="relative z-10 mx-auto max-w-2xl space-y-6">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
@@ -399,7 +418,7 @@ export default function BillPage() {
             New Split
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <motion.button
               whileTap={{ scale: 0.9 }}
               type="button"
@@ -414,16 +433,25 @@ export default function BillPage() {
               )}
             </motion.button>
 
+            <ShareCardButton
+              merchantName={bill.merchantName}
+              payerName={bill.payerName}
+              payerUpiId={bill.payerUpiId}
+              grandTotal={bill.grandTotal}
+              participants={bill.participants}
+              squadTitles={squadTitles}
+            />
+
             <motion.button
               whileTap={{ scale: 0.94 }}
               type="button"
-              onClick={() => copyText(window.location.href, "link")}
+              onClick={(e) => copyText(window.location.href, "link", e)}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-700/80 bg-zinc-900/80 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-zinc-500"
             >
               {copiedKey === "link" ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  Link Copied
+                  Copied
                 </>
               ) : (
                 <>
@@ -438,10 +466,10 @@ export default function BillPage() {
               whileTap={{ scale: 0.94 }}
               type="button"
               onClick={handleWhatsAppShare}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-3.5 py-2 text-xs font-bold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:brightness-110"
+              className="btn-sheen inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-3.5 py-2 text-xs font-bold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:brightness-110"
             >
               <Share2 className="h-3.5 w-3.5" />
-              Share Squad Split
+              Share Split
             </motion.button>
           </div>
         </div>
@@ -543,7 +571,7 @@ export default function BillPage() {
             </span>
             <button
               type="button"
-              onClick={() => copyText(bill.payerUpiId, "upi")}
+              onClick={(e) => copyText(bill.payerUpiId, "upi", e)}
               className="inline-flex cursor-pointer items-center gap-1 font-bold text-emerald-400 hover:underline"
             >
               {copiedKey === "upi" ? (
@@ -607,7 +635,6 @@ export default function BillPage() {
                     : "border-zinc-800/80 bg-zinc-900/70"
                 }`}
               >
-                {/* Animated Slamming SETTLED Ink Stamp */}
                 <AnimatePresence>
                   {p.isPaid && (
                     <motion.div
@@ -715,7 +742,7 @@ export default function BillPage() {
                   <motion.button
                     whileTap={{ scale: 0.93 }}
                     type="button"
-                    onClick={() => togglePaid(p)}
+                    onClick={(e) => togglePaid(p, e)}
                     disabled={togglingId === p.id}
                     className={`ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                       p.isPaid
@@ -793,7 +820,7 @@ export default function BillPage() {
         </section>
       </div>
 
-      {/* Spring UPI QR Modal */}
+      {/* 3D Interactive Tilt UPI QR Modal */}
       <AnimatePresence>
         {qrParticipant && (
           <motion.div
@@ -825,16 +852,33 @@ export default function BillPage() {
                 </button>
               </div>
 
-              <div className="mx-auto inline-block rounded-2xl bg-white p-4 shadow-lg">
-                <QRCodeSVG
-                  value={buildUpiLink({
-                    upiId: bill.payerUpiId,
-                    payeeName: bill.payerName,
-                    amount: qrParticipant.amountOwed,
-                    note: `${bill.merchantName} Split`,
-                  })}
-                  size={200}
-                />
+              {/* 3D Tilt Wrapper */}
+              <div
+                style={{ perspective: 900 }}
+                className="mx-auto inline-block"
+                onMouseMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const x = (e.clientX - rect.left) / rect.width - 0.5;
+                  const y = (e.clientY - rect.top) / rect.height - 0.5;
+                  setQrTilt({ rx: -y * 18, ry: x * 18 });
+                }}
+                onMouseLeave={() => setQrTilt({ rx: 0, ry: 0 })}
+              >
+                <motion.div
+                  animate={{ rotateX: qrTilt.rx, rotateY: qrTilt.ry }}
+                  transition={{ type: "spring", stiffness: 260, damping: 20 }}
+                  className="rounded-2xl bg-white p-4 shadow-[0_12px_40px_rgba(16,185,129,0.28)]"
+                >
+                  <QRCodeSVG
+                    value={buildUpiLink({
+                      upiId: bill.payerUpiId,
+                      payeeName: bill.payerName,
+                      amount: qrParticipant.amountOwed,
+                      note: `${bill.merchantName} Split`,
+                    })}
+                    size={200}
+                  />
+                </motion.div>
               </div>
 
               <p className="mt-4 text-2xl font-extrabold text-emerald-400">
@@ -847,7 +891,7 @@ export default function BillPage() {
               <div className="mt-5 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => copyText(bill.payerUpiId, "modal-upi")}
+                  onClick={(e) => copyText(bill.payerUpiId, "modal-upi", e)}
                   className="flex-1 cursor-pointer rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-xs font-semibold text-zinc-200 hover:border-zinc-500"
                 >
                   {copiedKey === "modal-upi" ? "Copied UPI ID!" : "Copy UPI ID"}
