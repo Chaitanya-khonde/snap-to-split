@@ -191,11 +191,13 @@ export default function BillPage() {
   const [confettiKey, setConfettiKey] = useState(0);
   const [muted, setMutedState] = useState(false);
 
-  useEffect(() => {
+ useEffect(() => {
+  const frameId = window.requestAnimationFrame(() => {
     setTheme(getSavedTheme());
     setMutedState(isSoundMuted());
-  }, []);
-
+  });
+  return () => window.cancelAnimationFrame(frameId);
+}, []);
   function toggleMute() {
     const next = !muted;
     setMutedState(next);
