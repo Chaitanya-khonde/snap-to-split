@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.snapp_to_split.twa",
+        "sha256_cert_fingerprints": ["9A:40:25:FB:B2:9C:BF:3D:90:E4:77:86:20:B4:BD:84:7D:95:A3:15:30:93:54:9B:57:CE:B0:9F:34:6C:1A:AA"]
+      }
+    }]
